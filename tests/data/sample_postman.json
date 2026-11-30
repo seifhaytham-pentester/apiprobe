@@ -1,0 +1,10 @@
+{
+  "info": {"name": "Sample", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+  "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{token}}"}]},
+  "item": [
+    {"name": "Login", "request": {"method": "POST", "auth": {"type": "noauth"}, "url": {"raw": "{{baseUrl}}/identity/api/auth/login"}, "body": {"mode": "raw", "raw": "{\"email\": \"a@a.com\", \"password\": \"x\"}"}}},
+    {"name": "Folder", "item": [
+      {"name": "Get vehicle", "request": {"method": "GET", "url": {"raw": "{{baseUrl}}/vehicles/:vehicleId/location?lang=en"}}}
+    ]}
+  ]
+}
