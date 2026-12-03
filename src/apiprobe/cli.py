@@ -7,6 +7,7 @@ from apiprobe.config import load_config
 from apiprobe.models import Endpoint
 from apiprobe.parsers import load_endpoints
 from apiprobe.plugins.broken_auth import BrokenAuthPlugin
+from apiprobe.runner import scan_ownership
 
 app = typer.Typer(help="APIProbe - automated API security testing.")
 
@@ -70,6 +71,43 @@ def check_ownership(
         typer.echo(f"[{f.severity.value.upper()}] {f.title}")
         typer.echo(f"  {f.description}")
         typer.echo(f"  Remediation: {f.remediation}")
+
+
+@app.command()
+def scan(
+    file: str = typer.Argument(..., help="Postman Collection or OpenAPI file"),
+    ids: list[str] = typer.Option(
+        ...,
+        "--id",
+        help="Known resource id as param_name:user:id, e.g. --id order_id:alice:6 (repeatable)",
+    ),
+    config: str = typer.Option("config.yaml", help="Path to config file"),
+):
+    """Scan every endpoint for Missing Authentication / BOLA, using known resource ids you supply."""
+    cfg = load_config(config)
+    endpoints = load_endpoints(file)
+
+    owned_ids: dict[str, dict[str, str]] = {}
+    for item in ids:
+        try:
+            param, user, value = item.split(":", 2)
+        except ValueError:
+            typer.echo(f"[ERROR] --id must look like param_name:user:id, got '{item}'")
+            raise typer.Exit(code=1)
+        owned_ids.setdefault(param, {})[user] = value
+
+    with ApiClient(cfg.base_url) as client:
+        auth = AuthManager(cfg, client)
+        findings = scan_ownership(endpoints, owned_ids, auth, client)
+
+    typer.echo(f"Scanned {len(endpoints)} endpoints, tested {sum(len(v) for v in owned_ids.values())} known resource(s)\n")
+    if not findings:
+        typer.echo("No Missing Authentication / BOLA issues found.")
+        return
+    for f in findings:
+        typer.echo(f"[{f.severity.value.upper()}] {f.title}  ({f.endpoint})")
+        typer.echo(f"  {f.description}")
+        typer.echo(f"  Remediation: {f.remediation}\n")
 
 
 @app.command()
