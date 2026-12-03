@@ -1,0 +1,15 @@
+# Copy to config.yaml and edit. config.yaml is git-ignored.
+# Use ONLY on targets you own or are authorized to test.
+base_url: http://localhost:8888
+login:
+  path: /identity/api/auth/login
+  username_field: email
+  password_field: password
+  token_field: token
+users:
+  alice:
+    username: alice@test.com
+    password: Test@12345
+  bob:
+    username: bob@test.com
+    password: Test@12345
