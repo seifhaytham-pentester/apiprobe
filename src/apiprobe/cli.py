@@ -7,7 +7,7 @@ from apiprobe.config import load_config
 from apiprobe.models import Endpoint
 from apiprobe.parsers import load_endpoints
 from apiprobe.plugins.broken_auth import BrokenAuthPlugin
-from apiprobe.runner import scan_ownership
+from apiprobe.runner import scan_bfla, scan_ownership
 
 app = typer.Typer(help="APIProbe - automated API security testing.")
 
@@ -82,8 +82,14 @@ def scan(
         help="Known resource id as param_name:user:id, e.g. --id order_id:alice:6 (repeatable)",
     ),
     config: str = typer.Option("config.yaml", help="Path to config file"),
+    allow_unsafe_methods: bool = typer.Option(
+        False,
+        "--allow-unsafe-methods",
+        help="For BFLA, send the endpoint's real method (DELETE/POST/PUT) instead of a safe GET "
+        "probe. This can modify or delete real data on the target. Off by default.",
+    ),
 ):
-    """Scan every endpoint for Missing Authentication / BOLA, using known resource ids you supply."""
+    """Scan every endpoint for Missing Authentication / BOLA / BFLA."""
     cfg = load_config(config)
     endpoints = load_endpoints(file)
 
@@ -100,9 +106,24 @@ def scan(
         auth = AuthManager(cfg, client)
         findings = scan_ownership(endpoints, owned_ids, auth, client)
 
-    typer.echo(f"Scanned {len(endpoints)} endpoints, tested {sum(len(v) for v in owned_ids.values())} known resource(s)\n")
+        if allow_unsafe_methods:
+            typer.echo(
+                "[WARNING] --allow-unsafe-methods is on: BFLA checks will send real "
+                "DELETE/POST/PUT requests and may modify or delete data on the target.\n"
+            )
+        findings += scan_bfla(
+            endpoints,
+            ordinary_users=auth.users,
+            auth=auth,
+            client=client,
+            allow_unsafe_methods=allow_unsafe_methods,
+        )
+
+    typer.echo(
+        f"Scanned {len(endpoints)} endpoints, tested {sum(len(v) for v in owned_ids.values())} known resource(s)\n"
+    )
     if not findings:
-        typer.echo("No Missing Authentication / BOLA issues found.")
+        typer.echo("No issues found.")
         return
     for f in findings:
         typer.echo(f"[{f.severity.value.upper()}] {f.title}  ({f.endpoint})")

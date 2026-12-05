@@ -1,20 +1,10 @@
-"""
-Runs the broken-auth/BOLA plugin against every endpoint that has a path
-parameter and requires auth. Instead of a human supplying one concrete
-resource id, we substitute a known value for each path parameter from a
-small pool of ids-to-try, using whichever user "owns" that id.
-
-owned_ids: {"order_id": {"alice": 6, "bob": 7}, "video_id": {"alice": 3}}
-  -> for an endpoint like /orders/{order_id}, we try it once per user that
-     has a known id for that parameter, treating that user as the owner
-     and every *other* configured user as the "other" to test against.
-"""
 from itertools import product
 
 from apiprobe.auth import AuthManager
 from apiprobe.client import ApiClient
 from apiprobe.findings import Finding
 from apiprobe.models import Endpoint
+from apiprobe.plugins.bfla import BflaPlugin
 from apiprobe.plugins.broken_auth import BrokenAuthPlugin
 
 
@@ -22,7 +12,7 @@ def _fill_path(path: str, values: dict[str, str]) -> str | None:
     try:
         return path.format(**values)
     except KeyError:
-        return None  # a param in the path has no known value -> skip
+        return None
 
 
 def scan_ownership(
@@ -38,9 +28,7 @@ def scan_ownership(
         if not (ep.requires_auth and "{" in ep.path):
             continue
         path_param_names = [p.name for p in ep.parameters if p.location == "path"]
-        if not path_param_names:
-            continue
-        if len(path_param_names) != 1:
+        if not path_param_names or len(path_param_names) != 1:
             continue
         (param,) = path_param_names
         owners_for_param = owned_ids.get(param, {})
@@ -63,3 +51,18 @@ def scan_ownership(
             seen.add(key)
             unique.append(f)
     return unique
+
+
+def scan_bfla(
+    endpoints: list[Endpoint],
+    ordinary_users: list[str],
+    auth: AuthManager,
+    client: ApiClient,
+    allow_unsafe_methods: bool = False,
+) -> list[Finding]:
+    plugin = BflaPlugin(ordinary_users=ordinary_users, allow_unsafe_methods=allow_unsafe_methods)
+    findings: list[Finding] = []
+    for ep in endpoints:
+        if plugin.applies_to(ep):
+            findings.extend(plugin.run(ep, client, auth))
+    return findings

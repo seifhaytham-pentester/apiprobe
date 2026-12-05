@@ -88,3 +88,24 @@ def test_endpoint_without_path_param_skipped():
         client,
     )
     assert findings == []
+
+
+def test_scan_bfla_finds_admin_endpoint_open_to_ordinary_user():
+    from apiprobe.runner import scan_bfla
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/identity/api/auth/login":
+            import json
+
+            body = json.loads(request.content)
+            return httpx.Response(200, json={"token": f"tok-{body['email']}"})
+        if request.url.path == "/management/users/all":
+            return httpx.Response(200, json={"users": []})
+        return httpx.Response(404, json={})
+
+    client = ApiClient(CFG.base_url, transport=httpx.MockTransport(handler))
+    auth = AuthManager(CFG, client)
+    eps = [Endpoint(method="GET", path="/management/users/all", requires_auth=True)]
+    findings = scan_bfla(eps, ["alice", "bob"], auth, client)
+    assert len(findings) == 1
+    assert findings[0].title == "Broken Function Level Authorization (BFLA)"
