@@ -7,6 +7,7 @@ from apiprobe.config import load_config
 from apiprobe.models import Endpoint
 from apiprobe.parsers import load_endpoints
 from apiprobe.plugins.broken_auth import BrokenAuthPlugin
+from apiprobe.plugins.mass_assignment import MassAssignmentPlugin
 from apiprobe.runner import scan_bfla, scan_ownership
 
 app = typer.Typer(help="APIProbe - automated API security testing.")
@@ -129,6 +130,32 @@ def scan(
         typer.echo(f"[{f.severity.value.upper()}] {f.title}  ({f.endpoint})")
         typer.echo(f"  {f.description}")
         typer.echo(f"  Remediation: {f.remediation}\n")
+
+
+@app.command("check-schema")
+def check_schema(
+    path: str = typer.Argument(..., help="Unauthenticated POST/PUT endpoint, e.g. /identity/api/auth/signup"),
+    name: str = typer.Option("Schema Test", help="Value for a 'name' field, if the endpoint needs one"),
+    email: str = typer.Option(..., help="Base email; a unique variant is used for each request"),
+    number: str = typer.Option("0100000000", help="Base phone number; a unique variant is used for each request"),
+    password: str = typer.Option("Test@12345", help="Value for a 'password' field, if the endpoint needs one"),
+    config: str = typer.Option("config.yaml", help="Path to config file"),
+):
+    """Check whether an unauthenticated POST/PUT endpoint rejects unknown extra fields (weak schema validation)."""
+    cfg = load_config(config)
+    endpoint = Endpoint(method="POST", path=path, requires_auth=False)
+    base_body = {"name": name, "email": email, "number": number, "password": password}
+    plugin = MassAssignmentPlugin(base_body, unique_fields=["email", "number"])
+    with ApiClient(cfg.base_url) as client:
+        auth = AuthManager(cfg, client)
+        findings = plugin.run(endpoint, client, auth)
+    if not findings:
+        typer.echo(f"[OK] {path} rejected or did not accept extra fields the same way (or baseline request failed).")
+        return
+    for f in findings:
+        typer.echo(f"[{f.severity.value.upper()}] {f.title}")
+        typer.echo(f"  {f.description}")
+        typer.echo(f"  Remediation: {f.remediation}")
 
 
 @app.command()
