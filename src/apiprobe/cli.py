@@ -7,6 +7,7 @@ from apiprobe.config import load_config
 from apiprobe.models import Endpoint
 from apiprobe.parsers import load_endpoints
 from apiprobe.plugins.broken_auth import BrokenAuthPlugin
+from apiprobe.plugins.jwt_none import JwtNonePlugin
 from apiprobe.plugins.mass_assignment import MassAssignmentPlugin
 from apiprobe.runner import scan_bfla, scan_ownership
 
@@ -151,6 +152,28 @@ def check_schema(
         findings = plugin.run(endpoint, client, auth)
     if not findings:
         typer.echo(f"[OK] {path} rejected or did not accept extra fields the same way (or baseline request failed).")
+        return
+    for f in findings:
+        typer.echo(f"[{f.severity.value.upper()}] {f.title}")
+        typer.echo(f"  {f.description}")
+        typer.echo(f"  Remediation: {f.remediation}")
+
+
+@app.command("check-jwt")
+def check_jwt(
+    probe_path: str = typer.Argument(..., help="Authenticated GET endpoint, e.g. /identity/api/v2/user/dashboard"),
+    user: str = typer.Option(..., help="Configured user (from config.yaml) to reuse a real token's payload from"),
+    config: str = typer.Option("config.yaml", help="Path to config file"),
+):
+    """Check whether a protected endpoint accepts a JWT forged with alg:none (no signature)."""
+    cfg = load_config(config)
+    endpoint = Endpoint(method="GET", path=probe_path, requires_auth=True)
+    plugin = JwtNonePlugin(probe_user=user, probe_path=probe_path)
+    with ApiClient(cfg.base_url) as client:
+        auth = AuthManager(cfg, client)
+        findings = plugin.run(endpoint, client, auth)
+    if not findings:
+        typer.echo(f"[OK] {probe_path} rejected the forged alg:none token (or has no auth at all).")
         return
     for f in findings:
         typer.echo(f"[{f.severity.value.upper()}] {f.title}")
