@@ -9,6 +9,7 @@ from apiprobe.parsers import load_endpoints
 from apiprobe.plugins.broken_auth import BrokenAuthPlugin
 from apiprobe.plugins.jwt_none import JwtNonePlugin
 from apiprobe.plugins.mass_assignment import MassAssignmentPlugin
+from apiprobe.plugins.rate_limit import RateLimitPlugin
 from apiprobe.runner import scan_bfla, scan_ownership
 
 app = typer.Typer(help="APIProbe - automated API security testing.")
@@ -174,6 +175,28 @@ def check_jwt(
         findings = plugin.run(endpoint, client, auth)
     if not findings:
         typer.echo(f"[OK] {probe_path} rejected the forged alg:none token (or has no auth at all).")
+        return
+    for f in findings:
+        typer.echo(f"[{f.severity.value.upper()}] {f.title}")
+        typer.echo(f"  {f.description}")
+        typer.echo(f"  Remediation: {f.remediation}")
+
+
+@app.command("check-rate-limit")
+def check_rate_limit(
+    user: str = typer.Option(..., help="Configured user (from config.yaml) to probe failed logins against"),
+    attempts: int = typer.Option(10, help="Number of consecutive failed login attempts to send"),
+    config: str = typer.Option("config.yaml", help="Path to config file"),
+):
+    """Check whether repeated failed logins for one account are ever throttled or locked out."""
+    cfg = load_config(config)
+    endpoint = Endpoint(method="POST", path=cfg.login.path, requires_auth=False)
+    plugin = RateLimitPlugin(target_user=user, attempts=attempts)
+    with ApiClient(cfg.base_url) as client:
+        auth = AuthManager(cfg, client)
+        findings = plugin.run(endpoint, client, auth)
+    if not findings:
+        typer.echo(f"[OK] Rate limiting appears to be in place for '{user}' (or the account could not be re-verified).")
         return
     for f in findings:
         typer.echo(f"[{f.severity.value.upper()}] {f.title}")
