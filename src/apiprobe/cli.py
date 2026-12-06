@@ -10,6 +10,7 @@ from apiprobe.plugins.broken_auth import BrokenAuthPlugin
 from apiprobe.plugins.jwt_none import JwtNonePlugin
 from apiprobe.plugins.mass_assignment import MassAssignmentPlugin
 from apiprobe.plugins.rate_limit import RateLimitPlugin
+from apiprobe.report import render_report
 from apiprobe.runner import scan_bfla, scan_ownership
 
 app = typer.Typer(help="APIProbe - automated API security testing.")
@@ -202,6 +203,75 @@ def check_rate_limit(
         typer.echo(f"[{f.severity.value.upper()}] {f.title}")
         typer.echo(f"  {f.description}")
         typer.echo(f"  Remediation: {f.remediation}")
+
+
+@app.command()
+def report(
+    file: str = typer.Argument(..., help="Postman Collection or OpenAPI file"),
+    out: str = typer.Option("report.html", help="Output HTML file path"),
+    ids: list[str] = typer.Option(
+        [], "--id", help="Known resource id as param_name:user:id (repeatable), for BOLA/Missing-Auth checks"
+    ),
+    allow_unsafe_methods: bool = typer.Option(
+        False, "--allow-unsafe-methods", help="For BFLA, use the endpoint's real method instead of a safe GET probe."
+    ),
+    jwt_probe_path: str = typer.Option(None, help="Authenticated GET endpoint to test for JWT alg:none"),
+    jwt_probe_user: str = typer.Option(None, help="Configured user whose token to reuse for the JWT check"),
+    rate_limit_user: str = typer.Option(None, help="Configured user to probe for missing login rate limiting"),
+    schema_path: str = typer.Option(None, help="Unauthenticated POST endpoint to test for weak schema validation"),
+    schema_email: str = typer.Option(None, help="Base email for the schema-validation check"),
+    schema_number: str = typer.Option("0100000000", help="Base phone number for the schema-validation check"),
+    config: str = typer.Option("config.yaml", help="Path to config file"),
+):
+    """Run every configured check against a target and write one HTML report."""
+    cfg = load_config(config)
+    endpoints = load_endpoints(file)
+
+    owned_ids: dict[str, dict[str, str]] = {}
+    for item in ids:
+        param, user, value = item.split(":", 2)
+        owned_ids.setdefault(param, {})[user] = value
+
+    all_findings = []
+    skipped = []
+
+    with ApiClient(cfg.base_url) as client:
+        auth = AuthManager(cfg, client)
+
+        all_findings += scan_ownership(endpoints, owned_ids, auth, client)
+
+        if allow_unsafe_methods:
+            typer.echo("[WARNING] --allow-unsafe-methods is on: BFLA checks may modify or delete real data.\n")
+        all_findings += scan_bfla(endpoints, ordinary_users=auth.users, auth=auth, client=client, allow_unsafe_methods=allow_unsafe_methods)
+
+        if jwt_probe_path and jwt_probe_user:
+            ep = Endpoint(method="GET", path=jwt_probe_path, requires_auth=True)
+            all_findings += JwtNonePlugin(probe_user=jwt_probe_user, probe_path=jwt_probe_path).run(ep, client, auth)
+        else:
+            skipped.append("JWT alg:none (pass --jwt-probe-path and --jwt-probe-user)")
+
+        if rate_limit_user:
+            ep = Endpoint(method="POST", path=cfg.login.path, requires_auth=False)
+            all_findings += RateLimitPlugin(target_user=rate_limit_user).run(ep, client, auth)
+        else:
+            skipped.append("Rate limiting (pass --rate-limit-user)")
+
+        if schema_path and schema_email:
+            ep = Endpoint(method="POST", path=schema_path, requires_auth=False)
+            base_body = {"name": "Schema Test", "email": schema_email, "number": schema_number, "password": "Test@12345"}
+            all_findings += MassAssignmentPlugin(base_body, unique_fields=["email", "number"]).run(ep, client, auth)
+        else:
+            skipped.append("Weak schema validation (pass --schema-path and --schema-email)")
+
+    html = render_report(all_findings, target=cfg.base_url)
+    with open(out, "w", encoding="utf-8") as f:
+        f.write(html)
+
+    typer.echo(f"Scanned {len(endpoints)} endpoints. {len(all_findings)} finding(s) written to {out}")
+    if skipped:
+        typer.echo("\nSkipped checks (missing options):")
+        for s in skipped:
+            typer.echo(f"  - {s}")
 
 
 @app.command()
